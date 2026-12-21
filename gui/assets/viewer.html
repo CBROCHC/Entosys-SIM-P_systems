@@ -1,48 +1,62 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<title>Visor de membranas</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Entosys-SIM v3 — Visor de membranas P-sistema</title>
 <style>/*__CSS__*/</style>
 </head>
 <body>
 <div id="app">
-  <div id="topbar">
-    <div class="group">
-      <button id="btnFirst" title="Ir a t=0">⏮</button>
-      <button id="btnPrev" title="Paso anterior (←)">◀</button>
-      <button id="btnPlay" title="Reproducir / pausar (espacio)">▶</button>
-      <button id="btnNext" title="Paso siguiente (→)">▶|</button>
-      <button id="btnLast" title="Ir al final">⏭</button>
-      <button id="btnPrevEvt" title="Suceso anterior (internalización, muerte, escape…)">◆◀</button>
-      <button id="btnNextEvt" title="Suceso siguiente">▶◆</button>
-      <input id="slider" type="range" min="0" max="0" value="0">
-      <span id="tLabel"></span>
-      <select id="speed" title="Velocidad">
-        <option value="1800">0.5×</option><option value="900" selected>1×</option>
-        <option value="450">2×</option><option value="200">4×</option>
+  <header id="topbar">
+    <div class="tb-left">
+      <div class="title" id="sim-title">Entosys-SIM v3</div>
+      <div class="meta" id="sim-meta"></div>
+    </div>
+    <div class="tb-center" id="fate-badges"></div>
+    <div class="tb-right">
+      <span id="inv-badge" class="inv-badge"></span>
+      <select id="color-mode" title="Modo de color">
+        <option value="state">Color: Estado (E0–E4)</option>
+        <option value="role">Color: Rol (IC / HC)</option>
+        <option value="pmlc2">Color: pMLC2 total</option>
+        <option value="dm">Color: Asimetría ΔM</option>
+        <option value="total">Color: Total objetos</option>
+        <option value="depth">Color: Profundidad</option>
+        <option value="charge">Color: Carga (P04)</option>
       </select>
+      <input id="search" list="mem-list" placeholder="Buscar membrana…">
+      <datalist id="mem-list"></datalist>
+      <button id="btn-fit" title="Encuadrar vista">Encuadrar</button>
+      <button id="btn-svg" title="Descargar SVG">SVG</button>
+      <button id="btn-png" title="Descargar PNG">PNG</button>
     </div>
-    <div class="group">
-      <label>Color <select id="colorBy"></select></label>
-      <input id="search" list="names" placeholder="Buscar membrana… (Enter)">
-      <datalist id="names"></datalist>
-      <button id="btnFit" title="Ver todo el espacio">Ajustar vista</button>
-      <button id="btnSvg" title="Guardar la vista actual como SVG">SVG</button>
-      <button id="btnPng" title="Guardar la vista actual como PNG">PNG</button>
-      <button id="btnVideo" title="Grabar la evolución completa como vídeo WebM">Vídeo</button>
-    </div>
-    <div id="outcome"></div>
-  </div>
-  <div id="timeline" title="Actividad por paso (barras) y sucesos (puntos de color). Clic para saltar."></div>
-  <div id="main">
+  </header>
+
+  <main id="main">
     <div id="stage">
-      <svg id="canvas"></svg>
-      <div id="hud"></div>
+      <svg id="svg"></svg>
       <div id="legend"></div>
+      <div id="hint">Rueda: zoom · Arrastra el fondo: mover · Arrastra una célula: reposicionar · Clic: inspeccionar · ←/→/Espacio</div>
     </div>
     <aside id="panel"></aside>
-  </div>
+  </main>
+
+  <footer id="controls">
+    <button id="btn-first" title="Inicio (Home)">⏮</button>
+    <button id="btn-prev" title="Anterior (←)">◀</button>
+    <button id="btn-play" title="Reproducir / Pausar (Espacio)">▶</button>
+    <button id="btn-next" title="Siguiente (→)">▶|</button>
+    <button id="btn-last" title="Final (End)">⏭</button>
+    <input id="slider" type="range" min="0" max="0" value="0">
+    <span id="step-label">t = 0 / 0 (0.0 h)</span>
+    <select id="speed" title="Velocidad">
+      <option value="1200">0.5×</option>
+      <option value="650" selected>1×</option>
+      <option value="280">2×</option>
+      <option value="110">4×</option>
+    </select>
+  </footer>
 </div>
 <script>/*__D3__*/</script>
 <script>const RECORDING = /*__DATA__*/null;</script>

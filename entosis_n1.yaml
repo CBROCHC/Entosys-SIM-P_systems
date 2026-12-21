@@ -1,0 +1,1748 @@
+{
+  "params": {},
+  "system": {
+    "name": "Entosis_N1_v2",
+    "mode": "ipp_rp",
+    "dt_min": 10.0,
+    "warmup_steps": 72,
+    "max_steps": 216,
+    "seed": 42,
+    "variability": true,
+    "globals": {
+      "T_ref": 80.0,
+      "N_int": 26.0,
+      "N_c": 12.0,
+      "theta_A": 10.0,
+      "theta_M": 3.8,
+      "w_M": 1.6,
+      "theta_abort": 0.5,
+      "td_min_role": 6.8,
+      "m_TD": 11.8,
+      "u_A": 18.0,
+      "k_narc": 0.208,
+      "ec50_narc": 0.105,
+      "y27_potency": 0.75
+    },
+    "types": {
+      "Cx_P": {
+        "objects": {
+          "RhoA_GDP": 50,
+          "RhoA_GTP": 0,
+          "ROCK_i": 30,
+          "ROCK_a": 0,
+          "ROCK_a_Y": 0,
+          "MLC2": 60,
+          "pMLC2": 0,
+          "Actina_f": 60,
+          "Actomiosina": 0,
+          "GAP_a": 20,
+          "Ecad_f": 25,
+          "Un": 0
+        },
+        "charge": 0,
+        "rules": {
+          "R01_GEF_P": {
+            "module": "M2",
+            "level": "N1",
+            "input": [
+              {
+                "object": "RhoA_GDP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "RhoA_GTP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.024
+          },
+          "R03_GAP_P": {
+            "module": "M2",
+            "level": "N1",
+            "input": [
+              {
+                "object": "RhoA_GTP",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "GAP_a",
+                "number": 1,
+                "at": "self",
+                "role": "catalyst_p"
+              }
+            ],
+            "output": [
+              {
+                "object": "RhoA_GDP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.46
+          },
+          "R05_hyd_P": {
+            "module": "M2",
+            "level": "N1",
+            "input": [
+              {
+                "object": "RhoA_GTP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "RhoA_GDP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.045
+          },
+          "R07_ROCK_on_P": {
+            "module": "M2",
+            "level": "N1",
+            "input": [
+              {
+                "object": "RhoA_GTP",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "ROCK_i",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "ROCK_a",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.065
+          },
+          "R09_ROCK_off_P": {
+            "module": "M2",
+            "level": "N1",
+            "input": [
+              {
+                "object": "ROCK_a",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "RhoA_GTP",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "ROCK_i",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.14
+          },
+          "R12_Y27_P": {
+            "module": "M2",
+            "level": "N1",
+            "condition": {
+              "expr": "env.Y27_e > 0"
+            },
+            "input": [
+              {
+                "object": "ROCK_a",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "ROCK_a_Y",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp_expr": "clamp(1.0 - exp(-y27_potency * env.Y27_e), 0.0, 0.99)"
+          },
+          "R14_Y27_off_P": {
+            "module": "M2",
+            "level": "N1",
+            "input": [
+              {
+                "object": "ROCK_a_Y",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "ROCK_a",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.045
+          },
+          "Ph01_Narc_P": {
+            "module": "M9",
+            "level": "N1",
+            "description": "env.Narc_e en decimas de uM (10 = 1.0 uM)",
+            "condition": {
+              "expr": "env.Narc_e > 0"
+            },
+            "input": [
+              {
+                "object": "RhoA_GDP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "RhoA_GTP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp_expr": "clamp(0.78 * k_narc * (env.Narc_e * 0.1) / (ec50_narc + env.Narc_e * 0.1), 0.0, 0.95)"
+          },
+          "A01_MLC2_P": {
+            "module": "M3",
+            "level": "N1",
+            "input": [
+              {
+                "object": "MLC2",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "ROCK_a",
+                "number": 1,
+                "at": "self",
+                "role": "catalyst_p"
+              }
+            ],
+            "output": [
+              {
+                "object": "pMLC2",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.056
+          },
+          "A03_MLCP_P": {
+            "module": "M3",
+            "level": "N1",
+            "input": [
+              {
+                "object": "pMLC2",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "MLC2",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.105
+          },
+          "A05_AM_on_P": {
+            "module": "M3",
+            "level": "N1",
+            "input": [
+              {
+                "object": "pMLC2",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "Actina_f",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "Actomiosina",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.09
+          },
+          "A07_AM_off_P": {
+            "module": "M3",
+            "level": "N1",
+            "input": [
+              {
+                "object": "Actomiosina",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "pMLC2",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "Actina_f",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.08
+          },
+          "A09_diff_P_to_D": {
+            "module": "M3",
+            "level": "N1",
+            "input": [
+              {
+                "object": "RhoA_GDP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "RhoA_GDP",
+                "number": 1,
+                "at": "self.parent.child:Cx_D"
+              }
+            ],
+            "rp": 0.03
+          },
+          "C03_Ecad_on": {
+            "module": "M1",
+            "level": "N1",
+            "condition": {
+              "expr": "cell.has_contact"
+            },
+            "input": [
+              {
+                "object": "Ecad_f",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "Un",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.18
+          },
+          "C04_Ecad_off": {
+            "module": "M1",
+            "level": "N1",
+            "input": [
+              {
+                "object": "Un",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "Ecad_f",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.05
+          }
+        }
+      },
+      "Cx_D": {
+        "objects": {
+          "RhoA_GDP": 50,
+          "RhoA_GTP": 0,
+          "ROCK_i": 30,
+          "ROCK_a": 0,
+          "ROCK_a_Y": 0,
+          "MLC2": 60,
+          "pMLC2": 0,
+          "Actina_f": 60,
+          "Actomiosina": 0,
+          "GAP_a": 20
+        },
+        "charge": 0,
+        "rules": {
+          "R02_GEF_D": {
+            "module": "M2",
+            "level": "N1",
+            "input": [
+              {
+                "object": "RhoA_GDP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "RhoA_GTP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.036
+          },
+          "R04_GAP_D": {
+            "module": "M2",
+            "level": "N1",
+            "input": [
+              {
+                "object": "RhoA_GTP",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "GAP_a",
+                "number": 1,
+                "at": "self",
+                "role": "catalyst_p"
+              }
+            ],
+            "output": [
+              {
+                "object": "RhoA_GDP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.3
+          },
+          "R06_hyd_D": {
+            "module": "M2",
+            "level": "N1",
+            "input": [
+              {
+                "object": "RhoA_GTP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "RhoA_GDP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.045
+          },
+          "R08_ROCK_on_D": {
+            "module": "M2",
+            "level": "N1",
+            "input": [
+              {
+                "object": "RhoA_GTP",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "ROCK_i",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "ROCK_a",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.065
+          },
+          "R10_ROCK_off_D": {
+            "module": "M2",
+            "level": "N1",
+            "input": [
+              {
+                "object": "ROCK_a",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "RhoA_GTP",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "ROCK_i",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.14
+          },
+          "R13_Y27_D": {
+            "module": "M2",
+            "level": "N1",
+            "condition": {
+              "expr": "env.Y27_e > 0"
+            },
+            "input": [
+              {
+                "object": "ROCK_a",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "ROCK_a_Y",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp_expr": "clamp(1.0 - exp(-y27_potency * env.Y27_e), 0.0, 0.99)"
+          },
+          "R14_Y27_off_D": {
+            "module": "M2",
+            "level": "N1",
+            "input": [
+              {
+                "object": "ROCK_a_Y",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "ROCK_a",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.045
+          },
+          "Ph01_Narc_D": {
+            "module": "M9",
+            "level": "N1",
+            "description": "env.Narc_e en decimas de uM (10 = 1.0 uM)",
+            "condition": {
+              "expr": "env.Narc_e > 0"
+            },
+            "input": [
+              {
+                "object": "RhoA_GDP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "RhoA_GTP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp_expr": "clamp(1.22 * k_narc * (env.Narc_e * 0.1) / (ec50_narc + env.Narc_e * 0.1), 0.0, 0.95)"
+          },
+          "A02_MLC2_D": {
+            "module": "M3",
+            "level": "N1",
+            "input": [
+              {
+                "object": "MLC2",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "ROCK_a",
+                "number": 1,
+                "at": "self",
+                "role": "catalyst_p"
+              }
+            ],
+            "output": [
+              {
+                "object": "pMLC2",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.078
+          },
+          "A04_MLCP_D": {
+            "module": "M3",
+            "level": "N1",
+            "input": [
+              {
+                "object": "pMLC2",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "MLC2",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.105
+          },
+          "A06_AM_on_D": {
+            "module": "M3",
+            "level": "N1",
+            "input": [
+              {
+                "object": "pMLC2",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "Actina_f",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "Actomiosina",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.09
+          },
+          "A08_AM_off_D": {
+            "module": "M3",
+            "level": "N1",
+            "input": [
+              {
+                "object": "Actomiosina",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "pMLC2",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "Actina_f",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.08
+          },
+          "A09_diff_D_to_P": {
+            "module": "M3",
+            "level": "N1",
+            "input": [
+              {
+                "object": "RhoA_GDP",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "RhoA_GDP",
+                "number": 1,
+                "at": "self.parent.child:Cx_P"
+              }
+            ],
+            "rp": 0.03
+          }
+        }
+      },
+      "Vacuole": {
+        "objects": {
+          "Mat": 0,
+          "Lys": 6,
+          "Hid": 0
+        },
+        "charge": 0,
+        "rules": {
+          "V01_mature": {
+            "module": "M7",
+            "level": "N1",
+            "condition": {
+              "needs": [
+                {
+                  "at": "inner",
+                  "object": "E4",
+                  "min": 1
+                }
+              ],
+              "sustained_ticks": 3
+            },
+            "output": [
+              {
+                "object": "Mat",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "once_per_membrane": true,
+            "rp": 1.0
+          },
+          "V08_emit_Dec": {
+            "module": "M7",
+            "level": "N3",
+            "description": "En RULES_CATALOG V08 pertenece al nivel N3; emite ficha Dec explicita",
+            "condition": {
+              "needs": [
+                {
+                  "at": "inner",
+                  "object": "E4",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Mat",
+                  "min": 1
+                },
+                {
+                  "at": "inner",
+                  "object": "Dec",
+                  "max": 0
+                }
+              ]
+            },
+            "output": [
+              {
+                "object": "Dec",
+                "number": 1,
+                "at": "inner"
+              }
+            ],
+            "once_per_membrane": true,
+            "rp": 1.0
+          },
+          "V02_hydrolysis": {
+            "module": "M7",
+            "level": "N1",
+            "input": [
+              {
+                "object": "Mat",
+                "number": 1,
+                "at": "self",
+                "role": "catalyst_p"
+              },
+              {
+                "object": "Lys",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "Hid",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.16
+          },
+          "V03_hid_decay": {
+            "module": "M7",
+            "level": "N1",
+            "input": [
+              {
+                "object": "Hid",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.06
+          },
+          "V04_lys_recycle": {
+            "module": "M7",
+            "level": "N1",
+            "input": [
+              {
+                "object": "Hid",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "Lys",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.08
+          },
+          "F01_damage": {
+            "module": "M8",
+            "level": "N1",
+            "condition": {
+              "needs": [
+                {
+                  "at": "inner",
+                  "object": "E4",
+                  "min": 1
+                }
+              ]
+            },
+            "input": [
+              {
+                "object": "Hid",
+                "number": 1,
+                "at": "self",
+                "role": "catalyst_p"
+              }
+            ],
+            "output": [
+              {
+                "object": "Det",
+                "number": 1,
+                "at": "inner"
+              }
+            ],
+            "rp": 0.25
+          },
+          "F09_dissolve_empty_vac": {
+            "module": "M8",
+            "level": "N1",
+            "condition": {
+              "empty": [
+                "self"
+              ]
+            },
+            "dissolve": [
+              "self"
+            ],
+            "transfer_on_dissolve": "parent",
+            "rp": 0.5
+          }
+        }
+      },
+      "Cell": {
+        "objects": {
+          "E0": 1,
+          "E1": 0,
+          "E2": 0,
+          "E3": 0,
+          "E4": 0,
+          "IC": 0,
+          "HC": 0,
+          "Prog": 0,
+          "Com": 0,
+          "Det": 0,
+          "Dec": 0,
+          "Com_D": 0,
+          "F_death": 0,
+          "Li": 0,
+          "Res": 0
+        },
+        "charge": 0,
+        "children": [
+          "Cx_P",
+          "Cx_D"
+        ],
+        "rules": {
+          "C01_contact": {
+            "module": "M1",
+            "level": "N1",
+            "partner": {
+              "type": "Cell",
+              "via": "neighbors"
+            },
+            "condition": {
+              "from_step": 73,
+              "no_partner": true,
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "E0",
+                  "min": 1
+                },
+                {
+                  "at": "partner",
+                  "object": "E0",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Li",
+                  "max": 0
+                },
+                {
+                  "at": "partner",
+                  "object": "Li",
+                  "max": 0
+                }
+              ]
+            },
+            "input": [
+              {
+                "object": "E0",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E0",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "output": [
+              {
+                "object": "E1",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E1",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "contact": {
+              "action": "contact",
+              "a": "self",
+              "b": "partner"
+            },
+            "record": {
+              "event": "contact",
+              "cell": "self",
+              "other": "partner"
+            },
+            "rp_expr": "1.0 - exp(-0.05)"
+          },
+          "C02_uncontact": {
+            "module": "M1",
+            "level": "N1",
+            "partner": {
+              "type": "Cell",
+              "via": "active_partner"
+            },
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "E1",
+                  "min": 1
+                },
+                {
+                  "at": "partner",
+                  "object": "E1",
+                  "min": 1
+                }
+              ],
+              "expr": "self.A < theta_A"
+            },
+            "input": [
+              {
+                "object": "E1",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E1",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "output": [
+              {
+                "object": "E0",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E0",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "contact": {
+              "action": "uncontact",
+              "a": "self",
+              "b": "partner"
+            },
+            "rp": 0.14
+          },
+          "P01_polarize": {
+            "module": "M4",
+            "level": "N1",
+            "partner": {
+              "type": "Cell",
+              "via": "active_partner"
+            },
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "E1",
+                  "min": 1
+                },
+                {
+                  "at": "partner",
+                  "object": "E1",
+                  "min": 1
+                }
+              ],
+              "expr": "self.A >= theta_A",
+              "sustained_ticks": 2
+            },
+            "input": [
+              {
+                "object": "E1",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E1",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "output": [
+              {
+                "object": "E2",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E2",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "set_charge": [
+              {
+                "at": "self",
+                "to": 1
+              }
+            ],
+            "rp": 0.5
+          },
+          "Ro01_role_assign": {
+            "module": "M5",
+            "level": "N1",
+            "partner": {
+              "type": "Cell",
+              "via": "active_partner"
+            },
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "E2",
+                  "min": 1
+                },
+                {
+                  "at": "partner",
+                  "object": "E2",
+                  "min": 1
+                }
+              ],
+              "expr": "dM > theta_M and self.T_D > td_min_role"
+            },
+            "input": [
+              {
+                "object": "E2",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E2",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "output": [
+              {
+                "object": "E3",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "IC",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E3",
+                "number": 1,
+                "at": "partner"
+              },
+              {
+                "object": "HC",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "record": {
+              "event": "role_assign",
+              "cell": "self",
+              "other": "partner"
+            },
+            "rp_expr": "0.04 * sigmoid((dM - theta_M) / w_M)"
+          },
+          "Ro02_abort": {
+            "module": "M5",
+            "level": "N1",
+            "partner": {
+              "type": "Cell",
+              "via": "active_partner"
+            },
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "IC",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Com",
+                  "max": 0
+                },
+                {
+                  "at": "partner",
+                  "object": "HC",
+                  "min": 1
+                }
+              ],
+              "expr": "dM < theta_abort",
+              "sustained_ticks": 4
+            },
+            "input": [
+              {
+                "object": "E3",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "IC",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E3",
+                "number": 1,
+                "at": "partner"
+              },
+              {
+                "object": "HC",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "output": [
+              {
+                "object": "E2",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E2",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "rp": 0.6
+          },
+          "I01_progress": {
+            "module": "M6",
+            "level": "N1",
+            "partner": {
+              "type": "Cell",
+              "via": "active_partner"
+            },
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "IC",
+                  "min": 1
+                },
+                {
+                  "at": "partner",
+                  "object": "HC",
+                  "min": 1
+                }
+              ]
+            },
+            "output": [
+              {
+                "object": "Prog",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp_expr": "clamp(0.45 * min(self.T_D / m_TD, self.A / u_A) * max(0.1, partner.D), 0.0, 0.95)"
+          },
+          "I02_regress": {
+            "module": "M6",
+            "level": "N1",
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "IC",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Prog",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Com",
+                  "max": 0
+                }
+              ]
+            },
+            "input": [
+              {
+                "object": "Prog",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.08
+          },
+          "I03_commit": {
+            "module": "M6",
+            "level": "N1",
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "IC",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Prog",
+                  "min": 12
+                },
+                {
+                  "at": "self",
+                  "object": "Com",
+                  "max": 0
+                }
+              ],
+              "sustained_ticks": 2
+            },
+            "output": [
+              {
+                "object": "Com",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 1.0
+          },
+          "I04_internalize": {
+            "module": "M6",
+            "level": "N1",
+            "partner": {
+              "type": "Cell",
+              "via": "active_partner"
+            },
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "IC",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Com",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Prog",
+                  "min": 26
+                },
+                {
+                  "at": "partner",
+                  "object": "HC",
+                  "min": 1
+                }
+              ],
+              "expr": "not partner.has_vac"
+            },
+            "creates": {
+              "type": "Vacuole",
+              "parent": "partner",
+              "name_prefix": "Vac_",
+              "objects": {
+                "Mat": 0,
+                "Lys": 6,
+                "Hid": 0
+              },
+              "charge": 0,
+              "alias": "created"
+            },
+            "engulf": {
+              "cell": "self",
+              "into": "created"
+            },
+            "contact": {
+              "action": "uncontact",
+              "a": "self",
+              "b": "partner"
+            },
+            "input": [
+              {
+                "object": "E3",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "IC",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "Com",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "Prog",
+                "number": 26,
+                "at": "self"
+              },
+              {
+                "object": "E3",
+                "number": 1,
+                "at": "partner"
+              },
+              {
+                "object": "HC",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "output": [
+              {
+                "object": "E4",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E0",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "record": {
+              "event": "entosis",
+              "cell": "self",
+              "other": "partner"
+            },
+            "rp": 1.0
+          },
+          "I05_expire": {
+            "module": "M6",
+            "level": "N1",
+            "partner": {
+              "type": "Cell",
+              "via": "active_partner"
+            },
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "IC",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Com",
+                  "max": 0
+                },
+                {
+                  "at": "self",
+                  "object": "Prog",
+                  "max": 0
+                },
+                {
+                  "at": "partner",
+                  "object": "HC",
+                  "min": 1
+                }
+              ],
+              "sustained_ticks": 10
+            },
+            "input": [
+              {
+                "object": "E3",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "IC",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E3",
+                "number": 1,
+                "at": "partner"
+              },
+              {
+                "object": "HC",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "output": [
+              {
+                "object": "E1",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "E1",
+                "number": 1,
+                "at": "partner"
+              }
+            ],
+            "contact": {
+              "action": "uncontact",
+              "a": "self",
+              "b": "partner"
+            },
+            "rp": 0.5
+          },
+          "F02_commit_death": {
+            "module": "M8",
+            "level": "N1",
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "E4",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Dec",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Det",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Com_D",
+                  "max": 0
+                }
+              ]
+            },
+            "input": [
+              {
+                "object": "Dec",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "Det",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "Com_D",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "F_death",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.0112
+          },
+          "F08_dissolve_inner": {
+            "module": "M8",
+            "level": "N1",
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "F_death",
+                  "min": 1
+                }
+              ]
+            },
+            "output": [
+              {
+                "object": "Res",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "dissolve": [
+              "self"
+            ],
+            "transfer_on_dissolve": "parent",
+            "record": {
+              "event": "death",
+              "cell": "self",
+              "other": "host"
+            },
+            "rp": 1.0
+          },
+          "F03_release": {
+            "module": "M8",
+            "level": "N1",
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "E4",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Dec",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Com_D",
+                  "max": 0
+                }
+              ]
+            },
+            "input": [
+              {
+                "object": "E4",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "Dec",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "E0",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "Li",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "engulf": {
+              "cell": "self",
+              "into": "env"
+            },
+            "record": {
+              "event": "release",
+              "cell": "self",
+              "other": "host"
+            },
+            "rp": 0.004
+          },
+          "F07_division": {
+            "module": "M8",
+            "level": "N1",
+            "condition": {
+              "needs": [
+                {
+                  "at": "self",
+                  "object": "E4",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Dec",
+                  "min": 1
+                },
+                {
+                  "at": "self",
+                  "object": "Com_D",
+                  "max": 0
+                }
+              ]
+            },
+            "input": [
+              {
+                "object": "E4",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "Dec",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "output": [
+              {
+                "object": "E0",
+                "number": 1,
+                "at": "self"
+              },
+              {
+                "object": "Li",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "engulf": {
+              "cell": "self",
+              "into": "env"
+            },
+            "record": {
+              "event": "division",
+              "cell": "self",
+              "other": "host"
+            },
+            "rp": 0.0004
+          },
+          "H01_res_decay": {
+            "module": "M10",
+            "level": "N1",
+            "input": [
+              {
+                "object": "Res",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.2
+          },
+          "H03_refract_decay": {
+            "module": "M10",
+            "level": "N1",
+            "input": [
+              {
+                "object": "Li",
+                "number": 1,
+                "at": "self"
+              }
+            ],
+            "rp": 0.17
+          }
+        }
+      }
+    },
+    "membranes": [
+      {
+        "name": "Env",
+        "parent": null,
+        "objects": {
+          "Narc_e": 0,
+          "Y27_e": 0
+        },
+        "rules": {}
+      }
+    ],
+    "population": [
+      {
+        "type": "Cell",
+        "count": 40,
+        "parent": "Env",
+        "prefix": "C",
+        "variability": {
+          "children": {
+            "Cx_P": {
+              "objects": {
+                "RhoA_GDP": {
+                  "dist": "lognormal",
+                  "mean": 50,
+                  "cv": 0.28
+                },
+                "ROCK_i": {
+                  "dist": "lognormal",
+                  "mean": 30,
+                  "cv": 0.28
+                },
+                "MLC2": {
+                  "dist": "lognormal",
+                  "mean": 60,
+                  "cv": 0.28
+                },
+                "Actina_f": {
+                  "dist": "lognormal",
+                  "mean": 60,
+                  "cv": 0.28
+                },
+                "Ecad_f": {
+                  "dist": "lognormal",
+                  "mean": 25,
+                  "cv": 0.28
+                }
+              }
+            },
+            "Cx_D": {
+              "objects": {
+                "RhoA_GDP": {
+                  "dist": "lognormal",
+                  "mean": 50,
+                  "cv": 0.28
+                },
+                "ROCK_i": {
+                  "dist": "lognormal",
+                  "mean": 30,
+                  "cv": 0.28
+                },
+                "MLC2": {
+                  "dist": "lognormal",
+                  "mean": 60,
+                  "cv": 0.28
+                },
+                "Actina_f": {
+                  "dist": "lognormal",
+                  "mean": 60,
+                  "cv": 0.28
+                }
+              }
+            }
+          }
+        }
+      }
+    ],
+    "neighborhood": {
+      "type": "Cell",
+      "parent": "Env",
+      "grid": {
+        "cols": 8,
+        "diagonals": true
+      }
+    }
+  }
+}

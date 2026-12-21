@@ -1,0 +1,114 @@
+{
+  "T1": {
+    "observable": "O01",
+    "condition": "Veh (24h)",
+    "mean": 1.76,
+    "sd": 1.09,
+    "d2_mean": 1.56,
+    "d2_sd": 0.7,
+    "source": "D1, D2"
+  },
+  "T2": {
+    "observable": "O01",
+    "condition": "Narc 0.1 uM (24h)",
+    "mean": 8.46,
+    "sd": 1.96,
+    "source": "D1"
+  },
+  "T3": {
+    "observable": "O01",
+    "condition": "Narc 0.5 uM (24h)",
+    "mean": 11.23,
+    "sd": 2.38,
+    "source": "D1"
+  },
+  "T4": {
+    "observable": "O01",
+    "condition": "Narc 1.0 uM (24h)",
+    "mean": 14.24,
+    "sd": 1.69,
+    "d2_mean": 12.19,
+    "d2_sd": 2.46,
+    "source": "D1, D2"
+  },
+  "T5": {
+    "observable": "O01",
+    "condition": "Y27632 (24h)",
+    "mean": 0.16,
+    "sd": 0.15,
+    "pct_change_vs_veh": -89.84,
+    "source": "D2"
+  },
+  "T6": {
+    "observable": "O01",
+    "condition": "Y27632 + Narc 1.0 uM (24h)",
+    "mean": 0.14,
+    "sd": 0.03,
+    "pct_change_vs_narc": -98.83,
+    "source": "D2"
+  },
+  "T7": {
+    "observable": "O04",
+    "condition": "pMLC2 % relative (Narc 1.0 uM)",
+    "times_h": [
+      0,
+      2,
+      4,
+      6,
+      16
+    ],
+    "means": [
+      96.73,
+      177.18,
+      213.64,
+      254.56,
+      118.07
+    ],
+    "sds": [
+      11.48,
+      47.23,
+      37.49,
+      51.58,
+      57.04
+    ],
+    "source": "D3"
+  },
+  "T8": {
+    "observable": "O05",
+    "condition": "Inner cell fates (24h, pooled)",
+    "death_pct": 55.0,
+    "death_ci95": [
+      47.7,
+      62.1
+    ],
+    "release_pct": 17.2,
+    "release_ci95": [
+      12.4,
+      23.4
+    ],
+    "division_pct": 1.7,
+    "division_ci95": [
+      0.6,
+      4.8
+    ],
+    "no_change_pct": 26.1,
+    "no_change_ci95": [
+      20.2,
+      33.0
+    ],
+    "source": "D4"
+  },
+  "T9": {
+    "observable": "O05",
+    "condition": "Veh vs Narc fates",
+    "min_fisher_p": 0.731,
+    "expect_no_difference": true,
+    "source": "D4"
+  },
+  "T10": {
+    "observable": "causal",
+    "condition": "Causal order",
+    "rule": "pMLC2 rises before entosis; Y27632 blocks basal & Narc-induced entry",
+    "source": "D2, D3"
+  }
+}

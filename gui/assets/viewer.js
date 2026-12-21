@@ -1,569 +1,520 @@
-/* viewer.js - Visor interactivo de membranas (D3 v7).
- *
- * Qué dibuja: el medio (SK) es el "espacio" (rectángulo grande). Cada hijo directo del medio
- * es una CÉLULA libre (círculo) que se puede arrastrar. Lo que hay dentro (vacuolas, otras
- * células internalizadas...) se dibuja anidado con d3.pack. Cada membrana con objetos propios
- * tiene un disco de "contenido" cuyo tamaño/color depende de sus objetos. Si la grabación trae
- * vecindad (rec.layout / rec.links) las células se colocan en su rejilla y se dibujan los enlaces.
- * Zoom: rueda.  Mover el espacio: arrastrar el fondo.  Mover una célula: arrastrarla.
- * Secciones: 1 datos | 2 layout | 3 dibujo | 4 panel | 5 línea de tiempo | 6 exportar | 7 controles
- */
-(function () {
-"use strict";
-
-// ===================================================== 1. DATOS =====
-const rec = RECORDING;
-const frames = rec.frames;                       // frames[i].t === i
-const T = frames.length - 1;
-const SKIN = Object.keys(frames[0].parents).find(n => frames[0].parents[n] === null);
-const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true });
-const NAMES = Object.keys(rec.membranes).sort(natural);   // todas las que han existido alguna vez
-const exists = (f, n) => n in f.parents;                  // las membranas disueltas desaparecen del frame
-const sum = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
-const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const link = n => `<a class="lnk" data-sel="${esc(n)}">${esc(n)}</a>`;
-const typeOf = n => (rec.membranes[n] || {}).type || null;
-const chargeOf = (f, n) => (f.charges && f.charges[n]) || 0;
-const ruleDefs = name => rec.membranes[name].rules.map(id => rec.rule_defs[id]);
-
-frames.forEach(f => {                            // hijos de cada membrana (solo las que existen en ese paso)
-  f.children = {};
-  Object.keys(f.parents).forEach(n => (f.children[n] = []));
-  Object.entries(f.parents).forEach(([n, p]) => { if (p !== null) f.children[p].push(n); });
-  Object.values(f.children).forEach(list => list.sort(natural));
-  f.fates = f.fates || []; f.events = f.events || []; f.pending = f.pending || [];
-});
-
-const OBJECTS = [...new Set(frames.flatMap(f => Object.values(f.objects).flatMap(o => Object.keys(o))))].sort();
-let maxTotal = 1; const maxByObj = {};
-frames.forEach(f => {
-  for (const n in f.objects) {
-    maxTotal = Math.max(maxTotal, sum(f.objects[n]));
-    for (const o in f.objects[n]) maxByObj[o] = Math.max(maxByObj[o] || 1, f.objects[n][o]);
+(() => {
+  "use strict";
+  const rec = RECORDING || {};
+  const frames = rec.frames || [];
+  if (!frames.length) {
+    document.getElementById("panel").innerHTML = "<div class='card'>Sin frames en la grabación.</div>";
+    return;
   }
-});
 
-const fired = {};                                // fired[membrana][regla][paso] = veces
-frames.forEach((f, i) => f.events.forEach(e => {
-  const byRule = (fired[e.membrane] = fired[e.membrane] || {});
-  (byRule[e.rule] = byRule[e.rule] || new Array(T + 1).fill(0))[i] += e.times;
-}));
+  const dtMin = rec.dt_min || 10.0;
+  const maxStep = frames.length - 1;
+  const SKIN = Object.keys(frames[0].parents).find(n => frames[0].parents[n] === null) || Object.keys(frames[0].parents)[0];
+  const ruleByName = {};
+  Object.values(rec.rule_defs || {}).forEach(d => { ruleByName[d.name] = d; });
 
-// flujos de objetos: flows[paso][membrana][objeto] = [{sign, n, rule, by}]  (qué regla gastó o aportó cada objeto)
-const flows = frames.map(() => ({}));
-function addFlow(i, m, obj, x) {
-  const byM = (flows[i][m] = flows[i][m] || {});
-  (byM[obj] = byM[obj] || []).push(x);
-}
-frames.forEach((f, i) => f.events.forEach(e => {
-  (e.consumed || []).forEach(c => addFlow(i, c.at, c.obj, { sign: -1, n: c.n, rule: e.rule, by: e.membrane }));
-  (e.produced || []).forEach(p => { if (p.due <= T) addFlow(p.due, p.at, p.obj, { sign: 1, n: p.n, rule: e.rule, by: e.membrane }); });
-}));
-
-// último suceso de cada célula hasta cada paso (para colorear por "destino")
-const lastFate = []; let acc = {};
-frames.forEach(f => { acc = Object.assign({}, acc); f.fates.forEach(x => { acc[x.cell] = x.event; }); lastFate.push(acc); });
-const FATE_EVENTS = [...new Set(frames.flatMap(f => f.fates.map(x => x.event)))].sort();
-const FATE_COLORS = {}; FATE_EVENTS.forEach((e, i) => (FATE_COLORS[e] = d3.schemeTableau10[i % 10]));
-
-// ==================================================== 2. LAYOUT =====
-const leafR = tot => 10 + 3.5 * Math.sqrt(tot);  // radio del disco de contenido
-
-function buildTree(f, name) {
-  const tot = sum(f.objects[name]);
-  const kids = f.children[name].map(k => buildTree(f, k));
-  if (kids.length === 0) return { name, own: false, total: tot, r: leafR(tot) };
-  const node = { name, own: false, total: tot, children: kids };
-  if (tot > 0) node.children = [{ name, own: true, total: tot, r: leafR(tot) }, ...kids];
-  return node;
-}
-
-const topCache = [];
-function topLayouts(fi) {                        // un d3.pack por cada célula libre
-  if (topCache[fi]) return topCache[fi];
-  const f = frames[fi];
-  return (topCache[fi] = f.children[SKIN].map(name => {
-    const root = d3.hierarchy(buildTree(f, name));
-    d3.pack().size([0, 0]).radius(d => d.data.r).padding(5)(root);
-    return { name, root, ox: root.x, oy: root.y };
-  }));
-}
-
-// huecos fijos: cada célula vuelve siempre a su sitio aunque desaparezca un rato.
-// Con vecindad (rec.layout) el hueco es su casilla de la rejilla; si no, una rejilla automática.
-const slotNames = [...new Set(frames.flatMap(f => f.children[SKIN]))].sort(natural);
-let maxR = 25;
-for (let i = 0; i <= T; i++) topLayouts(i).forEach(l => (maxR = Math.max(maxR, l.root.r)));
-const SLOT = 2 * maxR + 50;
-const layout = rec.layout || {};
-const hasLayout = Object.keys(layout).length > 0;
-const slotPos = {};
-let COLS, ROWS;
-if (hasLayout) {
-  COLS = Math.max(...Object.values(layout).map(p => p[0])) + 1;
-  ROWS = Math.max(...Object.values(layout).map(p => p[1])) + 1;
-  const extras = slotNames.filter(n => !layout[n]);       // (células sin casilla: filas extra debajo)
-  slotNames.forEach(n => {
-    const k = extras.indexOf(n);
-    const p = layout[n] || [k % COLS, ROWS + Math.floor(k / COLS)];
-    slotPos[n] = { x: (p[0] + 0.5) * SLOT, y: (p[1] + 0.5) * SLOT };
+  // Populate dynamic object color options
+  const objSet = new Set();
+  frames.forEach(f => Object.values(f.objects || {}).forEach(m => Object.keys(m).forEach(k => objSet.add(k))));
+  const colorSel = document.getElementById("color-mode");
+  Array.from(objSet).sort().forEach(o => {
+    const opt = document.createElement("option");
+    opt.value = "obj:" + o;
+    opt.textContent = "Obj: " + o;
+    colorSel.appendChild(opt);
   });
-  ROWS += Math.ceil(extras.length / COLS);
-} else {
-  COLS = Math.max(1, Math.ceil(Math.sqrt(slotNames.length)));
-  ROWS = Math.max(1, Math.ceil(slotNames.length / COLS));
-  slotNames.forEach((n, i) => (slotPos[n] = { x: (i % COLS + 0.5) * SLOT, y: (Math.floor(i / COLS) + 0.5) * SLOT }));
-}
-const WORLD_W = COLS * SLOT, WORLD_H = ROWS * SLOT;
-const userPos = {};                              // posiciones arrastradas por el usuario
 
-function positionedNodes(fi) {                   // todos los círculos con coordenadas del mundo
-  const out = [];
-  for (const l of topLayouts(fi)) {
-    const base = userPos[l.name] || slotPos[l.name];
-    l.root.descendants().forEach(d => out.push({
-      key: d.data.name + (d.data.own ? "#own" : ""),
-      name: d.data.name, own: !!d.data.own, inner: !!d.children, top: l.name, depth: d.depth,
-      mdepth: (d.data.own ? d.depth - 1 : d.depth) + 1,           // profundidad de la membrana
-      x: base.x + d.x - l.ox, y: base.y + d.y - l.oy, r: d.r,
-    }));
+  // Search datalist
+  const dl = document.getElementById("mem-list");
+  Object.keys(rec.membranes || {}).sort().forEach(m => {
+    const opt = document.createElement("option");
+    opt.value = m;
+    dl.appendChild(opt);
+  });
+
+  // Header metadata
+  document.getElementById("sim-title").textContent = rec.name || "Entosys-SIM v3";
+  const modeStr = rec.mode || "symbolic";
+  const nStat = rec.n_cells_stat ? ` · N_stat=${rec.n_cells_stat}` : "";
+  document.getElementById("sim-meta").textContent = `${modeStr} · semilla=${rec.seed ?? "—"} · dt=${dtMin} min${nStat}`;
+
+  const invBadge = document.getElementById("inv-badge");
+  if (rec.invariants_ok === false) {
+    invBadge.className = "inv-badge bad";
+    invBadge.textContent = `⚠ Invariantes: ${rec.invariant_violations || 1} violación(es)`;
+  } else {
+    invBadge.className = "inv-badge ok";
+    invBadge.textContent = "✓ Conservación OK";
   }
-  return out;
-}
 
-// =================================================== 3. DIBUJO =====
-const svg = d3.select("#canvas");
-const gWorld = svg.append("g");
-gWorld.append("rect").attr("class", "world-bg").attr("rx", 18).attr("width", WORLD_W).attr("height", WORLD_H)
-  .on("click", () => select(SKIN));
-gWorld.append("text").attr("class", "world-title").attr("x", 14).attr("y", 24).text(`${SKIN} (medio)`);
-const gLinks = gWorld.append("g");
-const gNodes = gWorld.append("g");
-
-let t = 0, K = 1, selected = null, colorMode = "total", highlight = "";
-
-const zoom = d3.zoom().scaleExtent([0.03, 40]).on("zoom", ev => {
-  gWorld.attr("transform", ev.transform); K = ev.transform.k; updateLOD();
-});
-svg.call(zoom).on("dblclick.zoom", null);
-
-// --- colores -------------------------------------------------------------
-const STATE_COLORS = { "libre": "#93c5fd", "huésped": "#fbbf24", "internalizada": "#c4b5fd", "—": "#e5e7eb" };
-function descendantOfType(f, name, ty) {
-  return f.children[name].some(c => typeOf(c) === ty || descendantOfType(f, c, ty));
-}
-function stateOf(name, f) {                      // libre / huésped / internalizada (según el tipo de la membrana)
-  const ty = typeOf(name);
-  if (!ty) return "—";
-  for (let p = f.parents[name]; p != null; p = f.parents[p]) if (typeOf(p) === ty) return "internalizada";
-  return descendantOfType(f, name, ty) ? "huésped" : "libre";
-}
-const colorModes = {
-  state: { label: "Estado (libre / huésped / internalizada)", cats: STATE_COLORS,
-    of: (d, f) => STATE_COLORS[stateOf(d.name, f)] },
-  fate: { label: "Destino (último suceso de la célula)", cats: Object.assign({ "sin suceso": "#e5e7eb" }, FATE_COLORS),
-    of: d => FATE_COLORS[lastFate[t][d.name]] || "#e5e7eb" },
-  charge: { label: "Carga (0 / 1)", cats: { "0": "#dbeafe", "1": "#fdba74" },
-    of: (d, f) => (chargeOf(f, d.name) ? "#fdba74" : "#dbeafe") },
-};
-function fillOf(d) {
-  if (d.inner) return null;                                    // membrana contenedora: la pone el CSS
-  const f = frames[t], objs = f.objects[d.name] || {};
-  if (colorModes[colorMode]) return colorModes[colorMode].of(d, f);
-  if (colorMode === "total") return d3.interpolateBlues(0.12 + 0.78 * sum(objs) / maxTotal);
-  if (colorMode === "depth") return d3.schemeTableau10[d.mdepth % 10];
-  const o = colorMode.slice(4);
-  return d3.interpolateOranges(0.08 + 0.85 * (objs[o] || 0) / (maxByObj[o] || 1));
-}
-
-function objLines(objs) {                        // hasta 3 líneas de 2 objetos
-  const items = Object.entries(objs || {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const lines = [];
-  for (let i = 0; i < items.length && lines.length < 3; i += 2)
-    lines.push(items.slice(i, i + 2).map(([o, n]) => `${o}×${n}`).join(" "));
-  if (items.length > 6) lines[2] += " …";
-  return lines;
-}
-
-const dragBehavior = d3.drag().clickDistance(4).on("drag", (ev, d) => {
-  const cur = userPos[d.top] || slotPos[d.top];
-  userPos[d.top] = { x: cur.x + ev.dx, y: cur.y + ev.dy };    // mueve la célula entera
-  render(false);
-});
-
-function render(animate) {
-  const nodes = positionedNodes(t), dur = animate ? 380 : 0, f = frames[t];
-  const tr = sel => (dur ? sel.transition().duration(dur) : sel);          // sin animación = cambio inmediato
-  const sel = gNodes.selectAll("g.node").data(nodes, d => d.key);
-  sel.exit().transition().duration(dur).style("opacity", 0).remove();
-
-  const enter = sel.enter().append("g").attr("transform", d => `translate(${d.x},${d.y})`).style("opacity", dur ? 0 : 1);
-  enter.append("title");
-  enter.append("circle").attr("r", dur ? 0 : d => d.r);
-  enter.append("text").attr("class", "label");
-  enter.append("text").attr("class", "objs");
-  enter.on("click", (ev, d) => select(d.name)).call(dragBehavior);
-
-  const all = enter.merge(sel);
-  all.attr("class", d => `node ${d.own ? "own" : "mem"}${d.inner ? " inner" : ""}`)
-    .classed("selected", d => d.name === selected)
-    .classed("ch1", d => !d.own && chargeOf(f, d.name) === 1)
-    .classed("dim", d => highlight !== "" && !d.name.toLowerCase().includes(highlight));
-  tr(all).attr("transform", d => `translate(${d.x},${d.y})`).style("opacity", 1);
-  all.each(d => { d.fill = fillOf(d); });        // el color se calcula YA (una animación lo leería tarde, con otro t)
-  tr(all.select("circle")).attr("r", d => d.r).style("fill", d => d.fill);
-  all.select("title").text(d => `${d.name}${d.own ? " (contenido)" : ""}${chargeOf(f, d.name) ? " · carga 1" : ""}\n` +
-    (objLines(f.objects[d.name]).join("\n") || "sin objetos"));
-
-  all.each(function (d) {                        // textos: nombre y objetos
-    const g = d3.select(this), lines = d.inner ? [] : objLines(f.objects[d.name]);
-    const label = g.select("text.label"), objs = g.select("text.objs");
-    const fit = (len, max) => Math.max(4, Math.min(max, 2 * d.r * 0.88 / (0.6 * Math.max(1, len))));   // letra que cabe
-    const p = f.parents[d.name], short = p && d.name.startsWith(p + "_") ? d.name.slice(p.length + 1) : d.name;
-    if (d.own) label.text("");
-    else if (d.inner) label.text(d.name).attr("y", -d.r - 4).style("font-size", null);
-    else label.text(short).attr("y", lines.length ? -lines.length * 6 + 2 : 4).style("font-size", fit(short.length, 11) + "px");
-    objs.attr("y", d.own ? -(lines.length - 1) * 5.5 + 3 : -lines.length * 6 + 14)
-      .style("font-size", fit(Math.max(0, ...lines.map(l => l.length)), 10) + "px");
-    objs.selectAll("tspan").data(lines).join("tspan").attr("x", 0).attr("dy", (l, i) => (i ? "1.15em" : 0)).text(l => l);
-  });
-  all.sort((a, b) => a.depth - b.depth);         // los contenedores siempre debajo de lo que contienen
-  renderLinks(nodes);
-  updateLOD();
-}
-
-function renderLinks(nodes) {                    // enlaces de vecindad entre células libres
-  const pos = {};
-  nodes.forEach(d => { if (d.depth === 0 && !d.own) pos[d.name] = d; });
-  const ls = (rec.links || []).filter(([a, b, t0]) => t0 <= t && pos[a] && pos[b]);
-  gLinks.selectAll("line").data(ls, d => d[0] + "|" + d[1]).join("line")
-    .attr("class", d => "link" + (d[2] > 0 ? " new" : ""))
-    .attr("x1", d => pos[d[0]].x).attr("y1", d => pos[d[0]].y)
-    .attr("x2", d => pos[d[1]].x).attr("y2", d => pos[d[1]].y);
-}
-
-function updateLOD() {                           // nivel de detalle: textos solo si hay sitio al hacer zoom
-  gNodes.selectAll("text.label").attr("display", d => (!d.own && d.r * K > (d.inner ? 22 : 9)) ? null : "none");
-  gNodes.selectAll("text.objs").attr("display", d => (!d.inner && d.r * K > 20) ? null : "none");
-}
-
-function fitView(animate) {
-  const w = svg.node().clientWidth, h = svg.node().clientHeight;
-  if (!w || !h) return;
-  const k = Math.min(w / (WORLD_W + 40), h / (WORLD_H + 40));
-  const tf = d3.zoomIdentity.translate((w - WORLD_W * k) / 2, (h - WORLD_H * k) / 2).scale(k);
-  (animate ? svg.transition().duration(500) : svg).call(zoom.transform, tf);
-}
-
-function centerOn(name) {
-  if (name === SKIN) return fitView(true);
-  const n = positionedNodes(t).find(d => d.name === name && !d.own);
-  const w = svg.node().clientWidth, h = svg.node().clientHeight;
-  if (!n || !w) return;
-  const k = Math.max(0.05, Math.min(20, 0.45 * Math.min(w, h) / (2 * n.r)));
-  svg.transition().duration(500).call(zoom.transform, d3.zoomIdentity.translate(w / 2 - k * n.x, h / 2 - k * n.y).scale(k));
-}
-
-// ==================================================== 4. PANEL =====
-const panel = document.getElementById("panel");
-
-function fateCountsAt(fi) {                      // sucesos acumulados hasta el paso fi
-  const c = {};
-  frames.slice(0, fi + 1).forEach(f => f.fates.forEach(x => (c[x.event] = (c[x.event] || 0) + 1)));
-  return c;
-}
-
-function renderOutcome() {
-  const c = Object.entries(fateCountsAt(t));
-  document.getElementById("outcome").innerHTML = "Sucesos: " +
-    (c.length ? c.map(([e, n]) => `<span class="badge">${esc(e)} ×${n}</span>`).join("") : '<span class="badge none">ninguno</span>') +
-    (t === T ? ` <span class="muted">(${esc(rec.status)})</span>` : "");
-}
-
-function renderHud() {
-  const objs = frames[t].objects[SKIN] || {};
-  document.getElementById("hud").innerHTML = `${link(SKIN)} (medio): ` + (objLines(objs).join("  ") || '<span class="muted">sin objetos</span>');
-  const leg = document.getElementById("legend"), cm = colorModes[colorMode];
-  if (cm) leg.innerHTML = esc(cm.label) + ":" + Object.entries(cm.cats).map(([k, c]) => `<span class="sw" style="background:${c}"></span>${esc(k)}`).join("");
-  else if (colorMode === "total") leg.textContent = `Color = nº total de objetos (0–${maxTotal})`;
-  else if (colorMode === "depth") leg.textContent = "Color = profundidad de anidamiento";
-  else leg.textContent = `Color = nº de objeto ${colorMode.slice(4)} (0–${maxByObj[colorMode.slice(4)] || 0})`;
-}
-
-function sparkline(name) {
-  const W = 340, H = 92, m = { l: 26, r: 6, t: 6, b: 16 };
-  const maxOf = o => Math.max(...frames.map(f => (f.objects[name] || {})[o] || 0));
-  const objs = [...new Set(frames.flatMap(f => Object.keys(f.objects[name] || {})))].sort((a, b) => maxOf(b) - maxOf(a));
-  if (!objs.length) return '<div class="muted">Sin objetos en ningún paso</div>';
-  const shown = objs.slice(0, 6), ymax = Math.max(1, ...shown.map(maxOf));
-  const x = i => m.l + (T ? i / T : 0.5) * (W - m.l - m.r);
-  const y = v => H - m.b - v / ymax * (H - m.t - m.b);
-  const lines = shown.map((o, j) => `<polyline fill="none" stroke="${d3.schemeTableau10[j]}" stroke-width="1.7" points="${
-    frames.map((f, i) => `${x(i)},${y((f.objects[name] || {})[o] || 0)}`).join(" ")}"/>`).join("");
-  const legend = shown.map((o, j) => `<span style="color:${d3.schemeTableau10[j]}">■</span> ${esc(o)}`).join(" &nbsp;");
-  return `<svg width="${W}" height="${H}" style="background:#fafafa;border:1px solid #e5e7eb">
-    <line x1="${m.l}" y1="${y(0)}" x2="${W - m.r}" y2="${y(0)}" stroke="#cbd5e1"/>
-    ${lines}
-    <line x1="${x(t)}" y1="${m.t}" x2="${x(t)}" y2="${H - m.b}" stroke="#e11d48" stroke-dasharray="3 2"/>
-    <text x="2" y="${m.t + 8}" font-size="10" fill="#6b7280">${ymax}</text><text x="12" y="${y(0)}" font-size="10" fill="#6b7280">0</text>
-    <text x="${m.l}" y="${H - 3}" font-size="10" fill="#6b7280">0</text>
-    <text x="${W - m.r - 14}" y="${H - 3}" font-size="10" fill="#6b7280">${T}</text></svg>
-    <div>${legend}${objs.length > 6 ? ` <span class="muted">(+${objs.length - 6} más)</span>` : ""}</div>`;
-}
-
-const itemsHtml = (items, name, t_) => items.map(i =>
-  `${esc(i.obj)}×${i.n}` + (i.at !== name ? ` en ${link(i.at)}` : "") +
-  (i.due !== undefined ? (i.due > t_ ? ` <span class="small">(llega en t=${i.due})</span>` : ` <span class="small">(al final del paso)</span>`) : "")).join(", ");
-
-function eventCard(e, name) {                    // una regla aplicada en esta membrana en el paso t
-  const d = ruleDefs(name).find(r => r.name === e.rule) || { weight: 1, delay: 0 };
-  let h = `<div class="card"><div><b>${esc(e.rule)}</b> ×${e.times} <span class="small">peso ${d.weight} · retardo ${d.delay}</span></div>`;
-  if (e.partners.length) h += `<div>Compañero: ${[...new Set(e.partners)].map(link).join(", ")}</div>`;
-  if (e.checks.length) h += `<details><summary>Condiciones cumplidas (${e.checks.length})</summary>${e.checks.map(c => `<div class="ok">✔ ${esc(c)}</div>`).join("")}</details>`;
-  if (e.consumed.length) h += `<div class="cons">Consumió: ${itemsHtml(e.consumed, name, t)}</div>`;
-  if (e.produced.length) h += `<div class="prod">Produjo: ${itemsHtml(e.produced, name, t)}</div>`;
-  if (e.actions.length) h += `<div>Acciones: ${e.actions.map(esc).join("; ")}</div>`;
-  return h + "</div>";
-}
-
-function originText(arr) {                       // "−2 invade (C1), +4 make_R (C1)" agrupado
-  const g = {};
-  (arr || []).forEach(x => { const k = `${x.sign}|${x.rule}|${x.by}`; g[k] = (g[k] || 0) + x.n; });
-  return Object.entries(g).map(([k, n]) => { const [s, r, by] = k.split("|");
-    return `<span class="${s === "1" ? "up" : "down"}">${s === "1" ? "+" : "−"}${n} ${esc(r)}</span> <span class="small">(${link(by)})</span>`; }).join(", ");
-}
-
-function membranePanel(name) {
-  const f = frames[t], prev = frames[Math.max(0, t - 1)], parents = f.parents, info = rec.membranes[name];
-  let h = `<h3>Membrana seleccionada</h3><div class="title">${esc(name)}` +
-    (info.type ? ` <span class="muted">(${esc(info.type)})</span>` : "") + "</div>";
-  if (!exists(f, name)) {                         // se ha disuelto: solo queda su historia
-    const alive = frames.filter(fr => exists(fr, name)).map(fr => fr.t);
-    h += `<div class="muted">No existe en t=${t} (existió de t=${alive[0]} a t=${alive[alive.length - 1]}: se disolvió).</div>`;
-    return h + activityHtml(name) + "<h3>Evolución de sus objetos</h3>" + sparkline(name) + "<h3>Posición en el tiempo</h3>" + historyHtml(name);
-  }
-  const path = []; for (let p = name; p !== null; p = parents[p]) path.unshift(p);
-  const kids = f.children[name];
-  h += `<div>Carga: <span class="chg">${chargeOf(f, name)}</span> &nbsp; Ruta: ${path.map(link).join(" › ")}</div>`;
-  h += `<div>Contiene (${kids.length}): ` + (kids.length ? kids.map(k => `<span class="chip">${link(k)}</span>`).join("") : '<span class="muted">nada</span>') + "</div>";
-
-  // reglas aplicadas en ESTA membrana en este paso: qué consumieron, produjeron y qué condiciones cumplían
-  const mine = f.events.filter(e => e.membrane === name);
-  h += `<h3>Reglas aplicadas en el paso ${t}</h3>` + (mine.length ? mine.map(e => eventCard(e, name)).join("")
-    : '<div class="muted">Ninguna regla se aplicó en esta membrana en este paso.</div>');
-
-  // objetos: cantidad, variación y de qué regla viene cada cambio (también las de otras membranas)
-  const o = f.objects[name] || {}, po = prev.objects[name] || {}, fl = (flows[t] || {})[name] || {};
-  const keys = [...new Set([...Object.keys(o), ...Object.keys(po), ...Object.keys(fl)])].sort();
-  h += `<h3>Objetos (t=${t})</h3>`;
-  h += keys.length ? "<table><tr><th>objeto</th><th>n</th><th>Δ</th><th>origen del cambio</th></tr>" + keys.map(k => {
-    const dl = (o[k] || 0) - (po[k] || 0);
-    return `<tr><td>${esc(k)}</td><td class="num">${o[k] || 0}</td><td class="num ${dl > 0 ? "up" : dl < 0 ? "down" : ""}">${t === 0 || dl === 0 ? "" : (dl > 0 ? "+" : "") + dl}</td><td>${t === 0 ? "" : originText(fl[k])}</td></tr>`;
-  }).join("") + "</table>" : '<div class="muted">vacía</div>';
-  const pend = f.pending.filter(p => p.at === name);
-  if (pend.length) h += `<div class="small">En curso (retardo): ${pend.map(p => `${esc(p.obj)}×${p.n} llega en t=${p.due}`).join(", ")}</div>`;
-
-  const rules = ruleDefs(name);
-  h += `<h3>Todas sus reglas (${rules.length})</h3>`;
-  h += rules.length ? rules.map(r => {
-    const arr = (fired[name] || {})[r.name] || [], now = arr[t] || 0;
-    const total = arr.slice(0, t + 1).reduce((a, b) => a + b, 0);
-    return `<div class="rule ${now ? "fired" : ""}"><span class="rn">${esc(r.name)}</span> <span class="muted">(peso ${r.weight} · retardo ${r.delay} · en este paso: ${now} · hasta ahora: ${total})</span><br>${esc(r.text)}` +
-      (r.cond ? `<br><span class="rc">si ${esc(r.cond)}</span>` : "") + "</div>";
-  }).join("") : '<div class="muted">sin reglas</div>';
-
-  return h + activityHtml(name) + "<h3>Evolución de sus objetos</h3>" + sparkline(name) + "<h3>Posición en el tiempo</h3>" + historyHtml(name);
-}
-
-function activityHtml(name) {                    // historial: en qué pasos aplicó reglas (clic = ir a ese paso)
-  const rows = [];
-  frames.forEach((fr, i) => {
-    const es = fr.events.filter(e => e.membrane === name);
-    if (es.length) rows.push(`<div class="ev"><a class="lnk" data-step="${i}">t=${i}</a>: ${es.map(e => `${esc(e.rule)}${e.times > 1 ? " ×" + e.times : ""}`).join(", ")}</div>`);
-  });
-  return "<h3>Actividad a lo largo del tiempo</h3>" + (rows.join("") || '<div class="muted">Nunca aplicó reglas.</div>');
-}
-
-function historyHtml(name) {                     // cuándo cambia de padre o se disuelve
-  const hist = []; let last = "__none__";
-  frames.forEach(fr => {
-    const p = exists(fr, name) ? fr.parents[name] : undefined;
-    if (p !== last && !(p === undefined && last === "__none__")) { hist.push([fr.t, p]); last = p; }
-  });
-  return hist.map(([ti, p], i) => `<div class="ev">t=${ti}: ` +
-    (p === undefined ? "se disuelve (desaparece)" : p === null ? "es el medio" : (i ? "pasa a estar dentro de " : "dentro de ") + link(p)) + "</div>").join("");
-}
-
-function renderPanel() {
-  const f = frames[t], prev = frames[Math.max(0, t - 1)];
-  let h = `<h3>Paso ${t} de ${T}</h3>`;
-  const byRule = {};                              // resumen por regla (agrupado: sirve con miles de membranas)
-  f.events.forEach(e => { const r = (byRule[e.rule] = byRule[e.rule] || { times: 0, ms: [] }); r.times += e.times; r.ms.push(e.membrane); });
-  h += Object.keys(byRule).length ? Object.entries(byRule).map(([r, x]) =>
-    `<div class="ev"><b>${esc(r)}</b> ×${x.times} en ${x.ms.length} membrana(s): ${x.ms.slice(0, 5).map(link).join(", ")}${x.ms.length > 5 ? " …" : ""}</div>`).join("")
-    : `<div class="muted">${t === 0 ? "Estado inicial" : "Ninguna regla aplicada (esperando)"}</div>`;
-  if (t > 0) {                                    // cambios de estructura
-    const moved = [], gone = [];
-    Object.keys(prev.parents).forEach(n => {
-      if (!exists(f, n)) gone.push(n);
-      else if (f.parents[n] !== prev.parents[n]) moved.push(n);
+  // Global precomputed ranges
+  let maxTotal = 1, maxPmlc2 = 1, maxDM = 1;
+  const objMax = {};
+  frames.forEach(f => {
+    Object.values(f.objects || {}).forEach(m => {
+      let sum = 0;
+      for (const [k, v] of Object.entries(m)) {
+        sum += v;
+        if (!objMax[k] || v > objMax[k]) objMax[k] = v;
+      }
+      if (sum > maxTotal) maxTotal = sum;
     });
-    moved.slice(0, 8).forEach(n => (h += `<div class="ev">↳ ${link(n)} se mueve: ${link(prev.parents[n])} → ${link(f.parents[n])}</div>`));
-    if (moved.length > 8) h += `<div class="small">… y ${moved.length - 8} movimientos más</div>`;
-    gone.slice(0, 8).forEach(n => (h += `<div class="ev">✖ ${link(n)} se disuelve</div>`));
-    if (gone.length > 8) h += `<div class="small">… y ${gone.length - 8} disoluciones más</div>`;
+    Object.values(f.cell_meta || {}).forEach(cm => {
+      if ((cm.pmlc2 || 0) > maxPmlc2) maxPmlc2 = cm.pmlc2;
+      if ((cm.dM || 0) > maxDM) maxDM = cm.dM;
+    });
+  });
+
+  // State
+  let curT = 0;
+  let selected = SKIN;
+  let playing = false;
+  let timer = null;
+  let searchQ = "";
+  const dragOffsets = {};  // membrane -> [dx, dy]
+
+  // Color scales
+  const STATE_COLORS = {
+    E0: "#cbd5e1", E1: "#7dd3fc", E2: "#fcd34d", E3: "#fb923c", E4: "#a855f7", Muerta: "#ef4444"
+  };
+  const ROLE_COLORS = {
+    Libre: "#cbd5e1", IC: "#f43f5e", HC: "#0ea5e9", Interna: "#9333ea", "Huésped": "#0284c7", Muerta: "#475569"
+  };
+  const depthColors = ["#f1f5f9", "#dbeafe", "#fef3c7", "#fce7f3", "#dcfce7"];
+  const seqTotal = d3.scaleSequential(d3.interpolateYlGnBu).domain([0, maxTotal]);
+  const seqPmlc2 = d3.scaleSequential(d3.interpolateInferno).domain([0, maxPmlc2]);
+  const seqDM = d3.scaleSequential(d3.interpolatePlasma).domain([0, maxDM]);
+  const seqObj = d3.scaleSequential(d3.interpolateBlues);
+
+  function esc(s) {
+    return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   }
-  f.fates.slice(0, 10).forEach(x => (h += `<div class="ev">◆ ${esc(x.event)}: ${link(x.cell)}${x.other ? " (con " + link(x.other) + ")" : ""}</div>`));
-  if (f.fates.length > 10) h += `<div class="small">… y ${f.fates.length - 10} sucesos más</div>`;
-  if (f.pending.length) h += `<div class="small">Productos en curso (retardos): ${f.pending.reduce((a, p) => a + p.n, 0)}</div>`;
-  h += selected ? membranePanel(selected)
-    : '<h3>Ayuda</h3><div class="muted">Clic en una membrana para estudiar sus reglas aplicadas, lo que consumieron y produjeron y las condiciones cumplidas. ' +
-      "Arrastra una célula para moverla, la rueda hace zoom y arrastrar el fondo desplaza el espacio. " +
-      "Atajos: ←/→ paso, espacio reproducir.</div>";
-  panel.innerHTML = h;
-}
 
-function select(name) { selected = name; render(false); renderPanel(); }
+  function sumObj(objs) {
+    if (!objs) return 0;
+    return Object.values(objs).reduce((a, b) => a + b, 0);
+  }
 
-panel.addEventListener("click", ev => {
-  const a = ev.target.closest("[data-sel]"), s = ev.target.closest("[data-step]");
-  if (a) { select(a.dataset.sel); centerOn(a.dataset.sel); }
-  else if (s) { stop(); setT(+s.dataset.step); }
-});
-document.getElementById("hud").addEventListener("click", () => { select(SKIN); });
+  function nodeColor(name, depth, frame) {
+    if (name === SKIN) return "#f8fafc";
+    const mInfo = (rec.membranes || {})[name] || {};
+    const mType = mInfo.type || "";
+    const cm = (frame.cell_meta || {})[name];
+    const objs = (frame.objects || {})[name] || {};
+    const mode = colorSel.value;
 
-// ============================================ 5. LÍNEA DE TIEMPO =====
-const tl = d3.select("#timeline").append("svg").attr("viewBox", "0 0 1000 38").attr("preserveAspectRatio", "none");
-const EVENT_STEPS = frames.map((f, i) => (f.fates.length ? i : -1)).filter(i => i >= 0);
-(function buildTimeline() {
-  const n = T + 1, W = 1000, w = W / n;
-  const counts = frames.map(f => f.events.reduce((a, e) => a + e.times, 0)), maxC = Math.max(1, ...counts);
-  tl.selectAll("rect.bar").data(counts).join("rect").attr("class", "bar").attr("fill", "#cbd5e1")
-    .attr("x", (d, i) => i * w + 0.5).attr("width", Math.max(0.5, w - 1))
-    .attr("y", d => 38 - 4 - d / maxC * 24).attr("height", d => d / maxC * 24);
-  frames.forEach((f, i) => f.fates.slice(0, 6).forEach((x, k) =>      // un punto de color por suceso
-    tl.append("circle").attr("cx", (i + 0.5) * w).attr("cy", 5 + k * 3.5).attr("r", 2.6)
-      .attr("fill", FATE_COLORS[x.event]).append("title").text(`t=${i}: ${x.event} ${x.cell}`)));
-  tl.append("line").attr("id", "tlCursor").attr("y1", 0).attr("y2", 38).attr("stroke", "#e11d48").attr("stroke-width", 2);
-  document.getElementById("timeline").addEventListener("click", ev => {
-    const box = ev.currentTarget.getBoundingClientRect();
-    if (!box.width) return;
-    stop(); setT(Math.min(T, Math.max(0, Math.floor((ev.clientX - box.left) / box.width * n))));
-  });
-})();
-function updateTimeline() {
-  const x = (t + 0.5) / (T + 1) * 1000;
-  tl.select("#tlCursor").attr("x1", x).attr("x2", x);
-}
-
-// ================================================= 6. EXPORTAR =====
-function svgMarkup() {                           // la vista actual como SVG autocontenido (con sus estilos)
-  const node = svg.node().cloneNode(true), w = svg.node().clientWidth || 1000, h = svg.node().clientHeight || 700;
-  node.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-  node.setAttribute("width", w); node.setAttribute("height", h); node.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  const style = document.createElementNS("http://www.w3.org/2000/svg", "style");
-  style.textContent = document.querySelector("style").textContent;
-  const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-  bg.setAttribute("width", w); bg.setAttribute("height", h); bg.setAttribute("fill", "#eef1f5");
-  node.insertBefore(bg, node.firstChild); node.insertBefore(style, node.firstChild);
-  return new XMLSerializer().serializeToString(node);
-}
-function download(blob, name) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-}
-function svgToCanvas(scale) {                    // SVG -> <canvas> (para PNG y vídeo)
-  return new Promise((resolve, reject) => {
-    const w = svg.node().clientWidth || 1000, h = svg.node().clientHeight || 700, img = new Image();
-    img.onload = () => {
-      const c = document.createElement("canvas"); c.width = w * scale; c.height = h * scale;
-      const ctx = c.getContext("2d"); ctx.scale(scale, scale); ctx.drawImage(img, 0, 0, w, h); resolve(c);
-    };
-    img.onerror = reject;
-    img.src = URL.createObjectURL(new Blob([svgMarkup()], { type: "image/svg+xml;charset=utf-8" }));
-  });
-}
-const fname = ext => `${rec.name}_t${t}.${ext}`;
-document.getElementById("btnSvg").onclick = () => download(new Blob([svgMarkup()], { type: "image/svg+xml" }), fname("svg"));
-document.getElementById("btnPng").onclick = () => svgToCanvas(2).then(c => c.toBlob(b => download(b, fname("png"))));
-document.getElementById("btnVideo").onclick = async () => {   // graba t=0..T en un WebM (necesita un navegador con MediaRecorder)
-  if (!window.MediaRecorder) { alert("Este navegador no permite grabar vídeo (MediaRecorder)."); return; }
-  stop();
-  const keep = t, btn = document.getElementById("btnVideo"); btn.disabled = true; btn.textContent = "Grabando…";
-  try {
-    const first = await svgToCanvas(1), canvas = document.createElement("canvas");
-    canvas.width = first.width; canvas.height = first.height;
-    const ctx = canvas.getContext("2d"), chunks = [];
-    const recorder = new MediaRecorder(canvas.captureStream(10), { mimeType: "video/webm" });
-    recorder.ondataavailable = e => chunks.push(e.data);
-    const stopped = new Promise(r => (recorder.onstop = r));
-    recorder.start();
-    for (let i = 0; i <= T; i++) {
-      setT(i, false); ctx.drawImage(await svgToCanvas(1), 0, 0);
-      await new Promise(r => setTimeout(r, +speed.value));
+    if (mode === "depth") return depthColors[depth % depthColors.length];
+    if (mode === "charge") {
+      const ch = (frame.charges || {})[name] || 0;
+      return ch > 0 ? "#fca5a5" : (ch < 0 ? "#93c5fd" : "#e2e8f0");
     }
-    recorder.stop(); await stopped;
-    download(new Blob(chunks, { type: "video/webm" }), `${rec.name}.webm`);
-  } catch (err) { alert("No se pudo grabar el vídeo: " + err); }
-  btn.disabled = false; btn.textContent = "Vídeo"; setT(keep, false);
-};
+    if (mode === "state") {
+      if (mType === "Vacuole") return "#f3e8ff";
+      if (mType === "Cx_P") return "#bfdbfe";
+      if (mType === "Cx_D") return "#fed7aa";
+      if (cm && STATE_COLORS[cm.state]) return STATE_COLORS[cm.state];
+      return "#e2e8f0";
+    }
+    if (mode === "role") {
+      if (mType === "Vacuole") return "#e9d5ff";
+      if (mType === "Cx_P") return "#dbeafe";
+      if (mType === "Cx_D") return "#ffedd5";
+      if (cm && ROLE_COLORS[cm.role]) return ROLE_COLORS[cm.role];
+      return "#e2e8f0";
+    }
+    if (mode === "pmlc2") {
+      if (cm) return seqPmlc2(cm.pmlc2 || 0);
+      const pm = (objs.pMLC2 || 0) + (objs.Actomiosina || 0);
+      return seqPmlc2(pm);
+    }
+    if (mode === "dm") {
+      if (cm) return seqDM(cm.dM || 0);
+      return "#e2e8f0";
+    }
+    if (mode.startsWith("obj:")) {
+      const k = mode.slice(4);
+      seqObj.domain([0, Math.max(1, objMax[k] || 1)]);
+      return objs[k] ? seqObj(objs[k]) : "#f1f5f9";
+    }
+    return seqTotal(sumObj(objs));
+  }
 
-// ================================================= 7. CONTROLES =====
-const slider = document.getElementById("slider"), btnPlay = document.getElementById("btnPlay");
-const speed = document.getElementById("speed"), search = document.getElementById("search");
-let timer = null;
+  function updateLegend() {
+    const mode = colorSel.value;
+    const leg = document.getElementById("legend");
+    if (mode === "state") {
+      leg.innerHTML = "<b>Estado celular (E0–E4)</b>" + Object.entries(STATE_COLORS).map(
+        ([k, c]) => `<div class="leg-row"><span class="leg-sw" style="background:${c}"></span>${k}</div>`
+      ).join("") + `<div class="leg-row"><span class="leg-sw" style="background:#bfdbfe"></span>Cx_P (proximal)</div>`
+        + `<div class="leg-row"><span class="leg-sw" style="background:#fed7aa"></span>Cx_D (distal)</div>`
+        + `<div class="leg-row"><span class="leg-sw" style="background:#f3e8ff"></span>Vacuole</div>`;
+    } else if (mode === "role") {
+      leg.innerHTML = "<b>Rol en par entótico</b>" + Object.entries(ROLE_COLORS).map(
+        ([k, c]) => `<div class="leg-row"><span class="leg-sw" style="background:${c}"></span>${k}</div>`
+      ).join("");
+    } else if (mode === "charge") {
+      leg.innerHTML = `<b>Carga de membrana (P04)</b>
+        <div class="leg-row"><span class="leg-sw" style="background:#fca5a5"></span>+1 (IC/polar)</div>
+        <div class="leg-row"><span class="leg-sw" style="background:#e2e8f0"></span>0 (basal)</div>
+        <div class="leg-row"><span class="leg-sw" style="background:#93c5fd"></span>−1 (HC/opuesta)</div>`;
+    } else {
+      leg.innerHTML = `<b>Escala continua</b><div style="font-size:10px;color:#64748b">${esc(colorSel.options[colorSel.selectedIndex].text)}</div>`;
+    }
+  }
 
-function setT(i, animate = true) {
-  if (!Number.isFinite(i)) return;
-  t = Math.max(0, Math.min(T, i));
-  slider.value = t;
-  document.getElementById("tLabel").textContent = `t = ${t} / ${T}`;
-  render(animate); renderPanel(); renderHud(); renderOutcome(); updateTimeline();
-}
-function stop() { clearInterval(timer); timer = null; btnPlay.textContent = "▶"; }
-function togglePlay() {
-  if (timer) return stop();
-  if (t >= T) setT(0, false);
-  btnPlay.textContent = "⏸";
-  timer = setInterval(() => { if (t >= T) stop(); else setT(t + 1); }, +speed.value);
-}
+  // D3 SVG setup
+  const svg = d3.select("#svg");
+  const gRoot = svg.append("g");
+  const gLinks = gRoot.append("g");
+  const gNodes = gRoot.append("g");
+  const zoom = d3.zoom().scaleExtent([0.25, 10]).on("zoom", e => gRoot.attr("transform", e.transform));
+  svg.call(zoom);
 
-slider.max = T;
-slider.addEventListener("input", () => { stop(); setT(+slider.value); });
-btnPlay.onclick = togglePlay;
-document.getElementById("btnFirst").onclick = () => { stop(); setT(0); };
-document.getElementById("btnPrev").onclick = () => { stop(); setT(t - 1); };
-document.getElementById("btnNext").onclick = () => { stop(); setT(t + 1); };
-document.getElementById("btnLast").onclick = () => { stop(); setT(T); };
-document.getElementById("btnFit").onclick = () => fitView(true);
-document.getElementById("btnNextEvt").onclick = () => { const n = EVENT_STEPS.find(i => i > t); if (n !== undefined) { stop(); setT(n); } };
-document.getElementById("btnPrevEvt").onclick = () => { const p = [...EVENT_STEPS].reverse().find(i => i < t); if (p !== undefined) { stop(); setT(p); } };
-speed.onchange = () => { if (timer) { stop(); togglePlay(); } };
+  function buildHierarchy(frame) {
+    const parents = frame.parents || {};
+    const childrenMap = {};
+    Object.keys(parents).forEach(n => { childrenMap[n] = []; });
+    Object.entries(parents).forEach(([n, p]) => {
+      if (p !== null && childrenMap[p]) childrenMap[p].push(n);
+    });
+    const mk = name => {
+      const ch = (childrenMap[name] || []).sort().map(mk);
+      const objs = (frame.objects || {})[name] || {};
+      const mType = ((rec.membranes || {})[name] || {}).type || "";
+      const baseVal = mType === "Cx_P" || mType === "Cx_D" ? 8 + Math.min(24, sumObj(objs) * 0.08) : 14;
+      return ch.length ? { name, children: ch } : { name, value: baseVal };
+    };
+    return d3.hierarchy(mk(SKIN)).sum(d => d.value || 0).sort((a, b) => b.value - a.value);
+  }
 
-const colorSel = document.getElementById("colorBy");
-colorSel.innerHTML = '<option value="total">Total de objetos</option><option value="depth">Profundidad</option>' +
-  Object.entries(colorModes).map(([k, m]) => `<option value="${k}">${esc(m.label.split(" (")[0])}</option>`).join("") +
-  OBJECTS.map(o => `<option value="obj:${esc(o)}">Objeto ${esc(o)}</option>`).join("");
-colorSel.onchange = () => { colorMode = colorSel.value; render(false); renderHud(); };
+  function applyLayoutOffsets(root) {
+    const w = 820, h = 640;
+    const layout = rec.layout || {};
+    const topCells = (root.children || []).filter(c => layout[c.data.name]);
+    if (topCells.length > 0 && topCells.length >= (root.children || []).length * 0.7) {
+      const xs = topCells.map(c => layout[c.data.name][0]);
+      const ys = topCells.map(c => layout[c.data.name][1]);
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minY = Math.min(...ys), maxY = Math.max(...ys);
+      const spanX = Math.max(1, maxX - minX), spanY = Math.max(1, maxY - minY);
+      const rCell = Math.min((w - 140) / (spanX + 1), (h - 140) / (spanY + 1)) * 0.42;
+      const sx = d3.scaleLinear().domain([minX - 0.5, maxX + 0.5]).range([90, w - 90]);
+      const sy = d3.scaleLinear().domain([minY - 0.5, maxY + 0.5]).range([90, h - 90]);
+      topCells.forEach(c => {
+        const [lx, ly] = layout[c.data.name];
+        const dx = sx(lx) - c.x, dy = sy(ly) - c.y;
+        const scale = c.r > 0 ? Math.max(0.5, Math.min(1.5, rCell / c.r)) : 1;
+        c.descendants().forEach(d => {
+          d.x = sx(lx) + (d.x - c.x) * scale;
+          d.y = sy(ly) + (d.y - c.y) * scale;
+          d.r = d.r * scale;
+        });
+      });
+      root.x = w / 2; root.y = h / 2; root.r = Math.max(w, h) * 0.53;
+    }
+    // Apply user drag offsets
+    root.descendants().forEach(d => {
+      const off = dragOffsets[d.data.name];
+      if (off) {
+        d.descendants().forEach(sub => { sub.x += off[0]; sub.y += off[1]; });
+      }
+    });
+  }
 
-document.getElementById("names").innerHTML = NAMES.map(n => `<option value="${esc(n)}">`).join("");
-search.addEventListener("input", () => { highlight = search.value.trim().toLowerCase(); render(false); });
-search.addEventListener("keydown", ev => {
-  if (ev.key !== "Enter") return;
-  const q = search.value.trim().toLowerCase();
-  const hit = NAMES.find(n => n.toLowerCase() === q) || NAMES.find(n => n.toLowerCase().includes(q));
-  if (hit) { select(hit); centerOn(hit); }
-});
+  function fitView() {
+    const el = document.getElementById("stage");
+    const cw = el.clientWidth || 800, ch = el.clientHeight || 600;
+    const bb = gRoot.node().getBBox();
+    if (!bb.width || !bb.height) return;
+    const s = 0.90 * Math.min(cw / bb.width, ch / bb.height);
+    const tx = cw / 2 - s * (bb.x + bb.width / 2);
+    const ty = ch / 2 - s * (bb.y + bb.height / 2);
+    svg.transition().duration(300).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(s));
+  }
 
-document.addEventListener("keydown", ev => {
-  if (["INPUT", "SELECT"].includes(ev.target.tagName)) return;
-  if (ev.key === "ArrowRight") { stop(); setT(t + 1); }
-  else if (ev.key === "ArrowLeft") { stop(); setT(t - 1); }
-  else if (ev.key === " ") { ev.preventDefault(); togglePlay(); }
-});
+  function renderFrame(t, doFit = false) {
+    curT = Math.max(0, Math.min(maxStep, t));
+    const frame = frames[curT];
+    const tH = frame.t_h !== undefined ? frame.t_h : (frame.t * dtMin / 60);
+    document.getElementById("slider").value = curT;
+    document.getElementById("step-label").textContent = `t = ${frame.t} / ${frames[maxStep].t} (${Number(tH).toFixed(1)} h)`;
 
-setT(0, false);
-requestAnimationFrame(() => fitView(false));
-window.addEventListener("resize", () => fitView(false));
+    // Cumulative fate badges up to curT
+    const cumF = {};
+    for (let i = 0; i <= curT; i++) {
+      (frames[i].fates || []).forEach(x => { cumF[x.event] = (cumF[x.event] || 0) + 1; });
+    }
+    const fDiv = document.getElementById("fate-badges");
+    const bList = [];
+    if (cumF.internalization) bList.push(`<span class="badge int">Int: ${cumF.internalization}</span>`);
+    const deaths = (cumF.death_internal || 0) + (cumF.death || 0);
+    if (deaths) bList.push(`<span class="badge death">Muerte: ${deaths}</span>`);
+    if (cumF.release || cumF.escape) bList.push(`<span class="badge rel">Escape: ${(cumF.release || 0) + (cumF.escape || 0)}</span>`);
+    if (cumF.division) bList.push(`<span class="badge div">Div: ${cumF.division}</span>`);
+    fDiv.innerHTML = bList.join("");
+
+    // Pack layout
+    const root = buildHierarchy(frame);
+    d3.pack().size([820, 640]).padding(4)(root);
+    applyLayoutOffsets(root);
+    const nodes = root.descendants();
+    const pos = {};
+    nodes.forEach(d => { pos[d.data.name] = [d.x, d.y]; });
+
+    // Contact links
+    const linksData = (frame.contacts || []).filter(([a, b]) => pos[a] && pos[b]);
+    const ls = gLinks.selectAll("line.contact-link").data(linksData, d => d[0] + "|" + d[1]);
+    ls.exit().remove();
+    ls.enter().append("line").attr("class", "contact-link")
+      .merge(ls)
+      .attr("x1", d => pos[d[0]][0]).attr("y1", d => pos[d[0]][1])
+      .attr("x2", d => pos[d[1]][0]).attr("y2", d => pos[d[1]][1]);
+
+    // Drag behavior for non-skin direct children (cells)
+    const drag = d3.drag()
+      .on("drag", function(event, d) {
+        if (d.depth !== 1) return;
+        const cur = dragOffsets[d.data.name] || [0, 0];
+        dragOffsets[d.data.name] = [cur[0] + event.dx, cur[1] + event.dy];
+        renderFrame(curT, false);
+      });
+
+    const q = searchQ.trim().toLowerCase();
+    const sel = gNodes.selectAll("g.node").data(nodes, d => d.data.name);
+    sel.exit().remove();
+    const enter = sel.enter().append("g").attr("class", "node")
+      .on("click", (event, d) => { event.stopPropagation(); selected = d.data.name; renderFrame(curT, false); })
+      .call(drag);
+    enter.append("circle");
+    enter.append("text").attr("text-anchor", "middle").attr("dy", "0.35em");
+
+    const merged = enter.merge(sel)
+      .attr("transform", d => `translate(${d.x},${d.y})`)
+      .classed("selected", d => d.data.name === selected)
+      .classed("match", d => q && d.data.name.toLowerCase().includes(q));
+
+    merged.select("circle")
+      .attr("r", d => Math.max(2, d.r))
+      .attr("fill", d => nodeColor(d.data.name, d.depth, frame))
+      .attr("stroke", d => d.data.name === SKIN ? "#94a3b8" : (d.depth === 1 ? "#334155" : "#64748b"))
+      .attr("stroke-dasharray", d => d.data.name === SKIN ? "5 4" : null)
+      .attr("stroke-width", d => d.depth === 1 ? 1.4 : 0.9);
+
+    merged.select("text")
+      .text(d => {
+        if (d.data.name === SKIN) return "";
+        if (d.r < 11) return "";
+        const mType = ((rec.membranes || {})[d.data.name] || {}).type || "";
+        if (mType === "Cx_P") return d.r > 13 ? "P" : "";
+        if (mType === "Cx_D") return d.r > 13 ? "D" : "";
+        if (mType === "Vacuole") return d.r > 13 ? "V" : "";
+        return d.data.name;
+      })
+      .attr("font-size", d => Math.max(8, Math.min(12, d.r * 0.45)))
+      .attr("y", d => d.children && d.depth === 1 ? -d.r + 11 : 0);
+
+    renderPanel(frame);
+    if (doFit) fitView();
+  }
+
+  function miniLineChartSVG(series, cursorIdx, title, yLabel, color, refPoints = null, yMaxFix = null) {
+    if (!series || !series.length) return "";
+    const W = 290, H = 76, padL = 28, padR = 8, padT = 6, padB = 16;
+    const xMax = Math.max(1, series.length - 1);
+    const allY = series.slice();
+    if (refPoints) refPoints.forEach(p => allY.push(p.y));
+    const yMax = yMaxFix !== null ? yMaxFix : Math.max(10, Math.max(...allY) * 1.12);
+    const sx = i => padL + (i / xMax) * (W - padL - padR);
+    const sy = v => H - padB - (Math.max(0, v) / yMax) * (H - padT - padB);
+    const dPath = series.map((v, i) => `${i === 0 ? "M" : "L"}${sx(i).toFixed(1)},${sy(v).toFixed(1)}`).join(" ");
+    const cx = sx(Math.min(xMax, cursorIdx));
+    const refs = (refPoints || []).map(p =>
+      `<circle cx="${sx(p.idx).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="2.8" fill="#dc2626" stroke="#fff" stroke-width="0.6"/>`
+    ).join("");
+    const curVal = series[Math.min(series.length - 1, cursorIdx)];
+    return `<div class="chart-box">
+      <div class="chart-title"><span>${esc(title)}</span><span>${curVal !== undefined ? Number(curVal).toFixed(1) + yLabel : ""}</span></div>
+      <svg width="100%" viewBox="0 0 ${W} ${H}">
+        <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H-padB}" stroke="#cbd5e1" stroke-width="1"/>
+        <line x1="${padL}" y1="${H-padB}" x2="${W-padR}" y2="${H-padB}" stroke="#cbd5e1" stroke-width="1"/>
+        <text x="${padL-3}" y="${padT+6}" text-anchor="end" font-size="8" fill="#64748b">${Math.round(yMax)}</text>
+        <text x="${padL-3}" y="${H-padB}" text-anchor="end" font-size="8" fill="#64748b">0</text>
+        <path d="${dPath}" fill="none" stroke="${color}" stroke-width="1.8"/>
+        ${refs}
+        <line x1="${cx.toFixed(1)}" y1="${padT}" x2="${cx.toFixed(1)}" y2="${H-padB}" stroke="#e11d48" stroke-width="1.2" stroke-dasharray="2 2"/>
+      </svg>
+    </div>`;
+  }
+
+  function renderPanel(frame) {
+    const panel = document.getElementById("panel");
+    const parents = frame.parents || {};
+    if (!(selected in parents)) selected = SKIN;
+    const prevFrame = curT > 0 ? frames[curT - 1] : null;
+    const objs = (frame.objects || {})[selected] || {};
+    const prevObjs = prevFrame ? ((prevFrame.objects || {})[selected] || {}) : {};
+    const cm = (frame.cell_meta || {})[selected];
+
+    // Hierarchy path
+    const pathArr = [];
+    let cur = selected;
+    while (cur !== null && cur !== undefined) { pathArr.push(cur); cur = parents[cur]; }
+    const pathStr = pathArr.reverse().join(" / ");
+    const children = Object.entries(parents).filter(([, p]) => p === selected).map(([n]) => n).sort();
+    const mInfo = (rec.membranes || {})[selected] || {};
+
+    // Objects table
+    const objKeys = Array.from(new Set([...Object.keys(objs), ...Object.keys(prevObjs)])).sort();
+    const objRows = objKeys.map(k => {
+      const v = objs[k] || 0, pv = prevObjs[k] || 0, d = v - pv;
+      const dStr = d === 0 ? "" : (d > 0 ? `<span class="delta-pos">+${d}</span>` : `<span class="delta-neg">${d}</span>`);
+      return `<tr><td>${esc(k)}</td><td>${v}</td><td>${dStr}</td></tr>`;
+    }).join("") || `<tr><td colspan="3" style="color:#94a3b8">Sin objetos</td></tr>`;
+
+    // Conservation bars if available
+    let invHtml = "";
+    if (cm && cm.inv) {
+      invHtml = `<div class="card"><h3>Balances de conservación</h3>` +
+        Object.entries(cm.inv).map(([pool, [got, exp]]) => {
+          const ok = got === exp;
+          const pct = exp > 0 ? Math.min(100, (got / exp) * 100) : 100;
+          return `<div class="inv-row"><span style="width:48px">${esc(pool)}</span>
+            <div class="inv-bar"><div class="inv-fill ${ok ? "" : "bad"}" style="width:${pct}%"></div></div>
+            <span>${got}/${exp} ${ok ? "✓" : "⚠"}</span></div>`;
+        }).join("") + `</div>`;
+    }
+
+    // Step events
+    const evs = frame.events || [];
+    const evHtml = evs.slice(0, 18).map(e => {
+      const rdef = ruleByName[e.rule] || {};
+      const lvl = rdef.level || "N1";
+      const acts = (e.actions || []).join("; ");
+      return `<div class="ev-item"><b>${esc(e.membrane)}</b> · ${esc(e.rule)} <span class="lvl lvl-${lvl}">${lvl}</span>`
+        + (acts ? `<div style="color:#475569">${esc(acts)}</div>` : "") + `</div>`;
+    }).join("") + (evs.length > 18 ? `<div style="font-size:10px;color:#64748b">+ ${evs.length - 18} eventos más…</div>` : "");
+    const fHtml = (frame.fates || []).map(f =>
+      `<div class="ev-item fate"><b>Suceso: ${esc(f.event)}</b> — ${esc(f.cell)}${f.other ? " ↔ " + esc(f.other) : ""}</div>`
+    ).join("");
+
+    // Scientific mini curves if present
+    let sciHtml = "";
+    const sc = rec.scientific_series || {};
+    if (sc.pmlc2_rel && sc.pmlc2_rel.length) {
+      const d3Refs = (rec.params && rec.params.narc_uM >= 0.5)
+        ? [{idx: 12, y: 170}, {idx: 24, y: 185}, {idx: 36, y: 180}, {idx: 96, y: 105}]
+        : null;
+      sciHtml = `<div class="card"><h3>Cinética científica (cursor t)</h3>`
+        + miniLineChartSVG(sc.pmlc2_rel, curT, "pMLC2 relativa (%) vs D3", "%", "#2563eb", d3Refs)
+        + miniLineChartSVG(sc.entosis_pct, curT, "Entosis acumulada (%)", "%", "#059669", null)
+        + `</div>`;
+    }
+
+    // Selected membrane rules
+    const rList = (mInfo.rules || []).map(rid => (rec.rule_defs || {})[rid]).filter(Boolean);
+    const rulesHtml = rList.map(d => {
+      const fired = evs.some(e => e.membrane === selected && e.rule === d.name);
+      const lvl = d.level || "N1";
+      return `<div class="rule-row ${fired ? "rule-fired" : ""}">
+        ${esc(d.name)} <span class="lvl lvl-${lvl}">${lvl}</span>
+        ${d.module && d.module !== "YAML" ? `<span style="color:#64748b">[${esc(d.module)}]</span>` : ""}
+        <div style="color:#64748b;font-size:10px">${esc(d.cond || d.text || "")}</div>
+      </div>`;
+    }).join("") || `<div style="color:#94a3b8;font-size:11px">Sin reglas asignadas</div>`;
+
+    panel.innerHTML = `
+      <div class="card">
+        <h3>${esc(selected)} <span style="font-weight:400;color:#64748b">${esc(mInfo.type || "Skin/Env")}</span></h3>
+        <div class="path">${esc(pathStr)}</div>
+        ${cm ? `<div class="kv"><span>Estado / Rol</span><b>${esc(cm.state)} / ${esc(cm.role)}</b></div>
+                <div class="kv"><span>pMLC2 tot / ΔM</span><b>${cm.pmlc2} / ${cm.dM ?? 0}</b></div>` : ""}
+        ${children.length ? `<div class="chip-row">${children.slice(0, 12).map(c => `<span class="chip" data-sel="${esc(c)}">${esc(c)}</span>`).join("")}</div>` : ""}
+      </div>
+      ${invHtml}
+      <div class="card">
+        <h3>Objetos en t = ${frame.t}</h3>
+        <table class="mini"><thead><tr><th>Objeto</th><th>Cant.</th><th>Δ</th></tr></thead><tbody>${objRows}</tbody></table>
+      </div>
+      ${sciHtml}
+      <div class="card">
+        <h3>Eventos en este paso (${evs.length + (frame.fates || []).length})</h3>
+        ${fHtml}${evHtml || (!fHtml ? '<div style="color:#94a3b8;font-size:11px">Sin cambios discretos</div>' : "")}
+      </div>
+      <div class="card">
+        <h3>Reglas (${rList.length})</h3>
+        ${rulesHtml}
+      </div>
+    `;
+
+    panel.querySelectorAll(".chip[data-sel]").forEach(el => {
+      el.onclick = () => { selected = el.getAttribute("data-sel"); renderFrame(curT, false); };
+    });
+  }
+
+  // Export SVG / PNG
+  document.getElementById("btn-svg").onclick = () => {
+    const src = new XMLSerializer().serializeToString(svg.node());
+    const blob = new Blob([src], { type: "image/svg+xml;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `entosys_t${frames[curT].t}.svg`;
+    a.click();
+  };
+  document.getElementById("btn-png").onclick = () => {
+    const svgNode = svg.node();
+    const bb = svgNode.getBoundingClientRect();
+    const src = new XMLSerializer().serializeToString(svgNode);
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = bb.width * 2; c.height = bb.height * 2;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const a = document.createElement("a");
+      a.href = c.toDataURL("image/png");
+      a.download = `entosys_t${frames[curT].t}.png`;
+      a.click();
+    };
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(src);
+  };
+
+  // Playback controls
+  const slider = document.getElementById("slider");
+  slider.max = maxStep;
+  slider.oninput = () => renderFrame(+slider.value, false);
+
+  function setPlay(on) {
+    playing = on;
+    document.getElementById("btn-play").textContent = playing ? "⏸" : "▶";
+    clearInterval(timer);
+    if (playing) {
+      timer = setInterval(() => {
+        if (curT >= maxStep) { setPlay(false); return; }
+        renderFrame(curT + 1, false);
+      }, +document.getElementById("speed").value);
+    }
+  }
+  document.getElementById("btn-first").onclick = () => { setPlay(false); renderFrame(0, false); };
+  document.getElementById("btn-prev").onclick = () => { setPlay(false); renderFrame(curT - 1, false); };
+  document.getElementById("btn-next").onclick = () => { setPlay(false); renderFrame(curT + 1, false); };
+  document.getElementById("btn-last").onclick = () => { setPlay(false); renderFrame(maxStep, false); };
+  document.getElementById("btn-play").onclick = () => setPlay(!playing);
+  document.getElementById("speed").onchange = () => { if (playing) setPlay(true); };
+  document.getElementById("btn-fit").onclick = fitView;
+  colorSel.onchange = () => { updateLegend(); renderFrame(curT, false); };
+  document.getElementById("search").oninput = e => { searchQ = e.target.value; renderFrame(curT, false); };
+  svg.on("click", () => { selected = SKIN; renderFrame(curT, false); });
+
+  window.addEventListener("keydown", e => {
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+    if (e.key === "ArrowLeft") renderFrame(curT - 1, false);
+    else if (e.key === "ArrowRight") renderFrame(curT + 1, false);
+    else if (e.key === " ") { e.preventDefault(); setPlay(!playing); }
+    else if (e.key === "Home") renderFrame(0, false);
+    else if (e.key === "End") renderFrame(maxStep, false);
+  });
+
+  updateLegend();
+  renderFrame(0, true);
 })();
